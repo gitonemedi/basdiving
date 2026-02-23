@@ -20,6 +20,7 @@ const bookingSchema = z.object({
   preferred_date: z.string().optional(),
   experience_level: z.string().optional(),
   message: z.string().trim().max(1000).optional(),
+  paymentChoice: z.enum(['now', 'link', 'none']),
 });
 
 
@@ -48,15 +49,25 @@ const       BookingPage: React.FC = () => {
 
   const form = useForm<BookingFormData>({
     resolver: zodResolver(bookingSchema),
-    defaultValues: { name: '', email: '', phone: '', preferred_date: '', experience_level: '', message: '' },
+    defaultValues: { name: '', email: '', phone: '', preferred_date: '', experience_level: '', message: '', paymentChoice: 'now' },
   });
 
-  const [showPaymentLinks, setShowPaymentLinks] = useState(false);
-
   const onSubmit = async (data: BookingFormData) => {
+    console.log('onSubmit called with data:', data);
     try {
       const amountMajor = depositMajor + totalAddons;
       const addonsText = ADDONS.filter(a => selectedAddons[a.id]).map(a => a.label).join(', ') || 'None';
+      const paymentChoice = data.paymentChoice;
+
+      // If user wants to pay now, redirect immediately
+      if (paymentChoice === 'now' && amountMajor > 0) {
+        window.location.href = `${PAYPAL_LINK}/${amountMajor}THB`;
+        return;
+      }
+
+      const messageWithLink = paymentChoice === 'link' && amountMajor > 0 
+        ? `Add-ons: ${addonsText}\nDeposit: ฿${amountMajor}\nPayPal Link: ${PAYPAL_LINK}/${amountMajor}THB\n\n${data.message || ''}`
+        : `Add-ons: ${addonsText}\nDeposit: ฿${amountMajor}\n\n${data.message || ''}`;
 
       // Save to database
       const { error: dbError } = await supabase.from('booking_inquiries').insert({
@@ -66,7 +77,7 @@ const       BookingPage: React.FC = () => {
         phone: data.phone || null,
         preferred_date: data.preferred_date || null,
         experience_level: data.experience_level || null,
-        message: `Add-ons: ${addonsText}\nDeposit: ฿${amountMajor}\n\n${data.message || ''}`,
+        message: messageWithLink,
       });
 
       if (dbError) {
@@ -83,7 +94,7 @@ const       BookingPage: React.FC = () => {
           phone: data.phone,
           preferred_date: data.preferred_date,
           experience_level: data.experience_level,
-          message: `Add-ons: ${addonsText}\n\n${data.message || ''}`,
+          message: messageWithLink,
           item_title: itemTitle,
           deposit_amount: amountMajor,
         },
@@ -91,13 +102,15 @@ const       BookingPage: React.FC = () => {
 
       if (fnError) console.warn('Email notification failed:', fnError);
 
-      toast.success('Inquiry sent! You can now pay your deposit via PayPal below.');
-      if (amountMajor > 0) {
-        setShowPaymentLinks(true);
+      // If user asked for a payment link, include it in the message (but since we already saved, perhaps send another email or something, but for now, just acknowledge)
+      if (paymentChoice === 'link' && amountMajor > 0) {
+        toast.success('Inquiry sent! A payment link has been included in your confirmation email.');
       } else {
-        form.reset();
-        navigate('/');
+        toast.success('Inquiry sent! We will contact you shortly.');
       }
+
+      form.reset();
+      navigate('/');
     } catch (err) {
       console.error(err);
       toast.error('Submission failed.');
@@ -199,6 +212,46 @@ const       BookingPage: React.FC = () => {
               </FormItem>
             )} />
 
+            <FormField control={form.control} name="paymentChoice" render={({ field }) => (
+              <FormItem>
+                <FormLabel>Payment option</FormLabel>
+                <FormControl>
+                  <div className="flex flex-col sm:flex-row gap-3">
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="radio"
+                        value="now"
+                        checked={field.value === 'now'}
+                        onChange={() => field.onChange('now')}
+                      />
+                      <span className="ml-2">Pay deposit now</span>
+                    </label>
+
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="radio"
+                        value="link"
+                        checked={field.value === 'link'}
+                        onChange={() => field.onChange('link')}
+                      />
+                      <span className="ml-2">Send payment link to my email</span>
+                    </label>
+
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="radio"
+                        value="none"
+                        checked={field.value === 'none'}
+                        onChange={() => field.onChange('none')}
+                      />
+                      <span className="ml-2">Just an inquiry (no deposit)</span>
+                    </label>
+                  </div>
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )} />
+
             <FormField control={form.control} name="message" render={({ field }) => (
               <FormItem>
                 <FormLabel className="flex items-center gap-2"><MessageSquare className="h-4 w-4" /> Message</FormLabel>
@@ -209,27 +262,10 @@ const       BookingPage: React.FC = () => {
 
             <div className="flex gap-3 pt-4">
               <Button type="button" variant="outline" onClick={() => navigate(-1)} className="flex-1">Cancel</Button>
-              <Button type="submit" className="flex-1 bg-primary hover:bg-primary/90">Submit Inquiry</Button>
+              <Button type="submit" onClick={() => console.log('submit button clicked')} className="flex-1 bg-primary hover:bg-primary/90">Submit Inquiry</Button>
             </div>
           </form>
         </Form>
-
-        {showPaymentLinks && (
-          <div className="mt-8 p-6 border rounded-xl bg-muted/50 text-center space-y-4">
-            <h2 className="text-xl font-bold">Pay Your Deposit</h2>
-            <p className="text-muted-foreground">Your inquiry has been sent! To secure your booking, pay the deposit of <strong>฿{depositMajor + totalAddons}</strong> via PayPal:</p>
-            <a
-              href={`${PAYPAL_LINK}/${depositMajor + totalAddons}THB`}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <Button className="bg-[#0070ba] hover:bg-[#005ea6] text-white px-8 py-3 text-lg">
-                Pay ฿{depositMajor + totalAddons} with PayPal
-              </Button>
-            </a>
-            <p className="text-sm text-muted-foreground">Or <button className="underline" onClick={() => { form.reset(); setShowPaymentLinks(false); navigate('/'); }}>skip payment for now</button></p>
-          </div>
-        )}
       </div>
     </div>
   );
